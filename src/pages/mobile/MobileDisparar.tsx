@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { db } from '../../lib/db';
-import { listarTemplates } from '../../lib/storageEngine';
+import { listarTemplates, listarTutores } from '../../lib/storageEngine';
 import { Tutor, Pet, Template, Envio } from '../../types/database';
 import { interpolarTemplate, VARIAVEIS_DISPONIVEIS } from '../../lib/template';
 import { gerarLinkWhatsApp } from '../../lib/wa';
@@ -117,15 +117,30 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
     }
   }, [etapa, onSetEsconderTabBar]);
 
-  // Carregar dados locais do Dexie e Storage
+  // Carregar dados locais do Dexie e Storage (usando sempre a base mais completa)
   useEffect(() => {
     const carregar = async () => {
-      const tutores = await db.tutores.toArray();
-      const pets = await db.pets.toArray();
+      const [tutoresDexie, petsDexie] = await Promise.all([
+        db.tutores.toArray(),
+        db.pets.toArray(),
+      ]);
+
+      const tutoresStorageComPets = listarTutores();
+      let tutoresFinais = tutoresDexie;
+      let petsFinais = petsDexie;
+
+      if (tutoresStorageComPets.length > tutoresDexie.length) {
+        tutoresFinais = tutoresStorageComPets.map(({ pets: _p, ...t }) => t);
+        const petsDoStorage = tutoresStorageComPets.flatMap((t) => t.pets || []);
+        if (petsDoStorage.length >= petsDexie.length) {
+          petsFinais = petsDoStorage;
+        }
+      }
+
       const tmplsStorage = listarTemplates();
       const tmpls = tmplsStorage.length > 0 ? tmplsStorage : await db.templates.toArray();
-      setTodosTutores(tutores);
-      setTodosPets(pets);
+      setTodosTutores(tutoresFinais);
+      setTodosPets(petsFinais);
       setTemplates(tmpls);
 
       if (tmpls.length > 0 && !templateSelecionadoId) {
@@ -136,14 +151,35 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
     };
     carregar();
     window.addEventListener('amigos_caio_storage_update', carregar);
-    return () => window.removeEventListener('amigos_caio_storage_update', carregar);
+    window.addEventListener('amigos_caio_sync_completed', carregar);
+    return () => {
+      window.removeEventListener('amigos_caio_storage_update', carregar);
+      window.removeEventListener('amigos_caio_sync_completed', carregar);
+    };
   }, []);
 
-  // Calcular lista de destinatários filtrados
+  // Calcular lista de destinatários filtrados (inclui tutores sem pet quando não há filtro de pet ativo)
   const destinatarios = useMemo(() => {
+    const temFiltroDePet =
+      filtroEspecie !== 'todas' ||
+      filtroSexo !== 'todos' ||
+      filtroCastrado !== 'todos' ||
+      filtroVacinado !== 'todos';
+
+    // Indexa pets por tutor_id para performance instantânea com milhares de contatos
+    const petsPorTutor = new Map<string, Pet[]>();
+    for (const pet of todosPets) {
+      const arr = petsPorTutor.get(pet.tutor_id);
+      if (arr) arr.push(pet);
+      else petsPorTutor.set(pet.tutor_id, [pet]);
+    }
+
     return todosTutores
       .map((tutor) => {
-        const petsDoTutor = todosPets.filter((p) => p.tutor_id === tutor.id);
+        if (tutor.ativo === false) return null;
+        if (filtroBairro !== 'Todos os Bairros' && tutor.bairro !== filtroBairro) return null;
+
+        const petsDoTutor = petsPorTutor.get(tutor.id) || [];
         const petsFiltrados = petsDoTutor.filter((pet) => {
           if (filtroEspecie !== 'todas') {
             const esp = (pet.especie || '').toLowerCase();
@@ -162,16 +198,16 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
           return true;
         });
 
-        if (petsFiltrados.length === 0) return null;
-        if (filtroBairro !== 'Todos os Bairros' && tutor.bairro !== filtroBairro) return null;
+        // Só descarta tutor sem pet se o usuário ativou algum filtro específico de pet
+        if (temFiltroDePet && petsFiltrados.length === 0) return null;
 
         return {
           tutor,
-          pet: petsFiltrados[0],
+          pet: petsFiltrados[0] || petsDoTutor[0],
           totalPets: petsFiltrados.length,
         };
       })
-      .filter(Boolean) as Array<{ tutor: Tutor; pet: Pet; totalPets: number }>;
+      .filter(Boolean) as Array<{ tutor: Tutor; pet?: Pet; totalPets: number }>;
   }, [
     todosTutores,
     todosPets,
@@ -241,11 +277,11 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
   };
 
   // Obter texto interpolado para um destinatário
-  const getMensagemPara = (item: { tutor: Tutor; pet: Pet }) => {
+  const getMensagemPara = (item: { tutor: Tutor; pet?: Pet }) => {
     const nomeTutor = item.tutor.nome_completo || (item.tutor as any).nome || 'Tutor(a)';
     return interpolarTemplate(textoTemplate, {
       tutor: { nome_completo: nomeTutor, bairro: item.tutor.bairro },
-      pet: { nome: item.pet.nome, especie: item.pet.especie },
+      pet: item.pet ? { nome: item.pet.nome, especie: item.pet.especie } : undefined,
       assinatura: 'Gabinete Amigos do Caio • Guapimirim',
     });
   };
@@ -271,7 +307,7 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
       client_uuid: envioUuid,
       campanha_id: templateSelecionadoId || 'campanha-avulsa',
       tutor_id: itemAtual.tutor.id,
-      pet_id: itemAtual.pet.id,
+      pet_id: itemAtual.pet?.id || null,
       telefone_destino: telNormalizado,
       telefone: telNormalizado,
       mensagem_final: mensagemAtual,
@@ -324,7 +360,7 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
         });
         await registrarEnvio('enviado', 'Compartilhado via Web Share');
         adicionarLog(
-          `Enviado para ${nomeDisplay} (${itemAtual.pet.nome})`,
+          `Enviado para ${nomeDisplay}${itemAtual.pet?.nome ? ` (${itemAtual.pet.nome})` : ''}`,
           'sucesso'
         );
         avancarProximo();
@@ -410,7 +446,7 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
       const telefoneE164 = normalizarParaE164(telRaw);
       const msgFinal = interpolarTemplate(textoTemplate, {
         tutor: { nome_completo: nomeDisplay, bairro: item.tutor.bairro },
-        pet: { nome: item.pet.nome, especie: item.pet.especie },
+        pet: item.pet ? { nome: item.pet.nome, especie: item.pet.especie } : undefined,
         assinatura: 'Gabinete Amigos do Caio • Guapimirim',
       });
 
@@ -422,7 +458,7 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
 
       if (res.ok) {
         await registrarEnvio('enviado', `Entregue via Z-API (${res.messageId || 'OK'})`);
-        adicionarLog(`Sucesso: ${nomeDisplay} (${item.pet.nome})`, 'sucesso');
+        adicionarLog(`Sucesso: ${nomeDisplay}${item.pet?.nome ? ` (${item.pet.nome})` : ''}`, 'sucesso');
       } else {
         await registrarEnvio('erro', res.erro || 'Falha ao enviar via Z-API');
         adicionarLog(`Erro (${nomeDisplay}): ${res.erro || 'Falha no envio'}`, 'erro');
@@ -552,14 +588,16 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
                       {formatarTelefoneExibicao(telTutorAtual)}
                     </p>
                   </div>
-                  <div className="rounded-xl bg-amber-50 p-2 text-center border border-amber-200">
-                    <span className="text-xl block">
-                      {itemAtual.pet.especie?.toLowerCase().includes('gato') ? '🐱' : '🐶'}
-                    </span>
-                    <span className="text-[10px] font-bold text-amber-800">
-                      {itemAtual.pet.nome}
-                    </span>
-                  </div>
+                  {itemAtual.pet && (
+                    <div className="rounded-xl bg-amber-50 p-2 text-center border border-amber-200">
+                      <span className="text-xl block">
+                        {itemAtual.pet.especie?.toLowerCase().includes('gato') ? '🐱' : '🐶'}
+                      </span>
+                      <span className="text-[10px] font-bold text-amber-800">
+                        {itemAtual.pet.nome}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Balão de Prévia da Mensagem (Estilo WhatsApp) */}
