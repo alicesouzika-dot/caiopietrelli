@@ -31,6 +31,7 @@ import { listarTemplates } from '../../lib/storageEngine';
 import { Tutor, Pet, Template, Envio } from '../../types/database';
 import { interpolarTemplate, VARIAVEIS_DISPONIVEIS } from '../../lib/template';
 import { gerarLinkWhatsApp } from '../../lib/wa';
+import { dispararMensagemZApi } from '../../lib/zapi';
 import { formatarTelefoneExibicao, normalizarParaE164 } from '../../lib/telefone';
 import { enfileirarAcaoOffline } from '../../lib/sync';
 import { hapticTouch, hapticSuccess } from '../../lib/haptics';
@@ -405,14 +406,29 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
       if (!item) return;
 
       const nomeDisplay = item.tutor.nome_completo || (item.tutor as any).nome || 'Tutor';
+      const telRaw = item.tutor.telefone_e164 || (item.tutor as any).telefone || '';
+      const telefoneE164 = normalizarParaE164(telRaw);
+      const msgFinal = interpolarTemplate(textoTemplate, item.tutor, item.pet);
+
       adicionarLog(`Disparando via Z-API para ${nomeDisplay}...`, 'info');
 
-      await new Promise((r) => setTimeout(r, Math.max(1000, delaySegundos * 1000)));
+      const res = await dispararMensagemZApi(telefoneE164, msgFinal, 2);
 
       if (cancelado) return;
 
-      await registrarEnvio('enviado', 'Entregue via Z-API');
-      adicionarLog(`Sucesso: ${nomeDisplay} (${item.pet.nome})`, 'sucesso');
+      if (res.ok) {
+        await registrarEnvio('enviado', `Entregue via Z-API (${res.messageId || 'OK'})`);
+        adicionarLog(`Sucesso: ${nomeDisplay} (${item.pet.nome})`, 'sucesso');
+      } else {
+        await registrarEnvio('erro', res.erro || 'Falha ao enviar via Z-API');
+        adicionarLog(`Erro (${nomeDisplay}): ${res.erro || 'Falha no envio'}`, 'erro');
+      }
+
+      if (indiceAtual + 1 < destinatarios.length) {
+        await new Promise((r) => setTimeout(r, Math.max(2000, delaySegundos * 1000)));
+      }
+
+      if (cancelado) return;
 
       setIndiceAtual((prev) => prev + 1);
     };

@@ -99,7 +99,7 @@ export async function checarStatusZApi(): Promise<ZApiStatusResponse> {
 }
 
 /**
- * Dispara uma mensagem via Z-API (Edge Function ou Simulação de Demonstração)
+ * Dispara uma mensagem via Z-API (Edge Function com fallback automático para chamada direta à Z-API)
  */
 export async function dispararMensagemZApi(
   telefone: string,
@@ -107,81 +107,73 @@ export async function dispararMensagemZApi(
   delayTyping: number = 2
 ): Promise<ZApiSendResult> {
   const configs = listarConfiguracoes();
-  const zapiAtivo = configs['zapi_ativo'] === 'true';
   const instanceId = configs['zapi_instance_id']?.trim();
   const token = configs['zapi_token']?.trim();
+  const clientToken = configs['zapi_client_token']?.trim();
+  const baseUrl = (configs['zapi_base_url'] || 'https://api.z-api.io').replace(/\/$/, '');
 
-  // Se o Supabase estiver conectado e configurado, chama a Edge Function oficial
-  if (isSupabaseConfigured && supabase && instanceId && token) {
+  if (!instanceId || !token) {
+    return {
+      ok: false,
+      erro: 'ID da Instância ou Token Z-API não configurados. Preencha na aba Configurações.',
+    };
+  }
+
+  // 1. Tenta chamar a Edge Function oficial se estiver implantada no Supabase
+  if (isSupabaseConfigured && supabase) {
     try {
       const { data, error } = await supabase.functions.invoke('enviar-whatsapp', {
         body: { telefone, mensagem, delayTyping },
       });
 
-      if (error) {
-        return { ok: false, erro: error.message };
-      }
-      return {
-        ok: Boolean(data?.ok),
-        messageId: data?.messageId,
-        erro: data?.erro,
-        httpStatus: data?.httpStatus,
-      };
-    } catch (err: any) {
-      return { ok: false, erro: err.message || 'Erro ao invocar Edge Function' };
-    }
-  }
-
-  // Se Z-API ativo e com credenciais, tenta fetch direto
-  if (zapiAtivo && instanceId && token) {
-    const baseUrl = (configs['zapi_base_url'] || 'https://api.z-api.io').replace(/\/$/, '');
-    const clientToken = configs['zapi_client_token']?.trim();
-
-    try {
-      const url = `${baseUrl}/instances/${instanceId}/token/${token}/send-text`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(clientToken ? { 'Client-Token': clientToken } : {}),
-        },
-        body: JSON.stringify({
-          phone: telefone.replace(/\D/g, ''),
-          message: mensagem,
-          delayTyping,
-        }),
-      });
-
-      const data = await res.json().catch(() => null);
-      if (res.ok) {
+      if (!error && data && typeof data.ok === 'boolean') {
         return {
-          ok: true,
-          messageId: data?.zaapId || data?.id || `zaap-${Date.now()}`,
+          ok: Boolean(data.ok),
+          messageId: data.messageId,
+          erro: data.erro,
+          httpStatus: data.httpStatus,
         };
       }
-      return {
-        ok: false,
-        erro: data?.message || data?.error || `Erro HTTP ${res.status}`,
-        httpStatus: res.status,
-      };
+      if (error) {
+        console.warn('Edge function enviar-whatsapp indisponível, usando chamada direta Z-API:', error.message);
+      }
     } catch (err: any) {
-      return { ok: false, erro: err.message || 'Falha de rede ao conectar à Z-API' };
+      console.warn('Falha ao invocar Edge Function enviar-whatsapp, usando chamada direta Z-API:', err);
     }
   }
 
-  // Simulação precisa com atraso de digitação configurado
-  await new Promise((r) => setTimeout(r, Math.max(600, delayTyping * 500)));
+  // 2. Chamada direta à API oficial da Z-API
+  try {
+    const url = `${baseUrl}/instances/${instanceId}/token/${token}/send-text`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(clientToken ? { 'Client-Token': clientToken } : {}),
+      },
+      body: JSON.stringify({
+        phone: telefone.replace(/\D/g, ''),
+        message: mensagem,
+        delayTyping,
+      }),
+    });
 
-  if (telefone.endsWith('999')) {
+    const data = await res.json().catch(() => null);
+    if (res.ok) {
+      return {
+        ok: true,
+        messageId: data?.zaapId || data?.id || data?.messageId || `zaap-${Date.now()}`,
+      };
+    }
     return {
       ok: false,
-      erro: 'Número não possui conta WhatsApp ativa ou está bloqueado.',
-      httpStatus: 400,
+      erro: data?.message || data?.error || `Erro HTTP ${res.status} na Z-API`,
+      httpStatus: res.status,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      erro: err?.message || 'Falha de rede ao conectar à Z-API. Verifique sua conexão e credenciais.',
     };
   }
-
-  return {
-    ok: true,
-    messageId: `demo-zapi-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-  };
 }
