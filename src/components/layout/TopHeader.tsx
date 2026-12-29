@@ -3,9 +3,11 @@
  * Contrato de 3 zonas: Breadcrumb / Informações do Remetente Institucional / Ações Rápidas
  */
 
-import React from 'react';
-import { Menu, Send } from 'lucide-react';
+import React, { useState } from 'react';
+import { Menu, Send, RefreshCw } from 'lucide-react';
+import { toast } from 'sonner';
 import { PageId } from './Sidebar';
+import { sincronizarStorageComSupabase } from '../../lib/storageEngine';
 
 interface TopHeaderProps {
   currentPage: PageId;
@@ -34,6 +36,19 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 }) => {
   const meta = TITULOS_PAGINAS[currentPage] || { secao: 'Painel', titulo: 'Amigos do Caio' };
   const handleToggle = onToggleSidebar || onOpenMobile;
+  const [sincronizando, setSincronizando] = useState(false);
+
+  const handleSincronizarAgora = async () => {
+    if (sincronizando) return;
+    setSincronizando(true);
+    const res = await sincronizarStorageComSupabase();
+    setSincronizando(false);
+    if (res.ok) {
+      toast.success('Dados atualizados com a nuvem!');
+    } else {
+      toast.error(res.erro || 'Não foi possível sincronizar agora.');
+    }
+  };
 
   return (
     <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-[#E4E7F0] bg-white px-4 md:px-8">
@@ -56,8 +71,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         </div>
       </div>
 
-      {/* Zona 2: Botões de Ação Rápida (Importar Planilha & Nova Campanha) */}
+      {/* Zona 2: Botões de Ação Rápida (Sincronizar, Importar Planilha & Nova Campanha) */}
       <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={handleSincronizarAgora}
+          disabled={sincronizando}
+          title="Sincronizar dados da nuvem agora"
+          className="flex items-center gap-1.5 rounded-lg border border-[#E4E7F0] bg-[#F7F8FC] hover:bg-[#EEF1FA] px-3 py-2 text-xs font-semibold text-[#06154E] transition-colors whitespace-nowrap cursor-pointer shadow-2xs disabled:opacity-60"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${sincronizando ? 'animate-spin' : ''}`} />
+          <span className="hidden sm:inline">{sincronizando ? 'Sincronizando...' : 'Atualizar'}</span>
+        </button>
         <button
           onClick={() => onNavigate('importar')}
           className="rounded-lg border border-[#E4E7F0] bg-[#F7F8FC] hover:bg-[#EEF1FA] px-3.5 py-2 text-xs font-semibold text-[#06154E] transition-colors whitespace-nowrap cursor-pointer shadow-2xs"

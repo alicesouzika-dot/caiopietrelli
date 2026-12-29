@@ -43,23 +43,35 @@ function ensureUuid(id?: string | null): string {
   return crypto.randomUUID();
 }
 
+const memoryCache: Record<string, any> = {};
+
 function readJson<T>(key: string, fallback: T): T {
+  if (key in memoryCache) {
+    return memoryCache[key] as T;
+  }
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    memoryCache[key] = parsed;
+    return parsed;
   } catch {
     return fallback;
   }
 }
 
-function writeJson(key: string, data: any) {
+function safePersistKey(key: string, data: any) {
+  memoryCache[key] = data;
   try {
     localStorage.setItem(key, JSON.stringify(data));
-    window.dispatchEvent(new Event('amigos_caio_storage_update'));
   } catch (e) {
-    console.error('Falha ao salvar no storage:', e);
+    console.warn(`Aviso: localStorage cheio ao salvar ${key}, mantendo em memória e IndexedDB:`, e);
   }
+}
+
+function writeJson(key: string, data: any) {
+  safePersistKey(key, data);
+  window.dispatchEvent(new Event('amigos_caio_storage_update'));
 }
 
 let syncIniciado = false;
@@ -131,53 +143,64 @@ export async function sincronizarStorageComSupabase(): Promise<{ ok: boolean; er
     }
 
     if (!tutoresRes.error && tutoresRes.data !== null) {
-      localStorage.setItem(KEY_TUTORES, JSON.stringify(tutoresRes.data));
-      await db.tutores.clear();
-      if (tutoresRes.data.length > 0) {
-        await db.tutores.bulkPut(tutoresRes.data);
-      }
+      safePersistKey(KEY_TUTORES, tutoresRes.data);
+      await db.transaction('rw', db.tutores, async () => {
+        await db.tutores.clear();
+        if (tutoresRes.data!.length > 0) {
+          await db.tutores.bulkPut(tutoresRes.data!);
+        }
+      });
     }
 
     if (!petsRes.error && petsRes.data !== null) {
-      localStorage.setItem(KEY_PETS, JSON.stringify(petsRes.data));
-      await db.pets.clear();
-      if (petsRes.data.length > 0) {
-        await db.pets.bulkPut(petsRes.data);
-      }
+      safePersistKey(KEY_PETS, petsRes.data);
+      await db.transaction('rw', db.pets, async () => {
+        await db.pets.clear();
+        if (petsRes.data!.length > 0) {
+          await db.pets.bulkPut(petsRes.data!);
+        }
+      });
     }
 
     if (!templatesRes.error && templatesRes.data !== null) {
-      localStorage.setItem(KEY_TEMPLATES, JSON.stringify(templatesRes.data));
-      await db.templates.clear();
-      if (templatesRes.data.length > 0) {
-        await db.templates.bulkPut(templatesRes.data);
-      }
+      safePersistKey(KEY_TEMPLATES, templatesRes.data);
+      await db.transaction('rw', db.templates, async () => {
+        await db.templates.clear();
+        if (templatesRes.data!.length > 0) {
+          await db.templates.bulkPut(templatesRes.data!);
+        }
+      });
     }
 
     if (!campanhasRes.error && campanhasRes.data !== null) {
-      localStorage.setItem(KEY_CAMPANHAS, JSON.stringify(campanhasRes.data));
-      await db.campanhas.clear();
-      if (campanhasRes.data.length > 0) {
-        await db.campanhas.bulkPut(campanhasRes.data);
-      }
+      safePersistKey(KEY_CAMPANHAS, campanhasRes.data);
+      await db.transaction('rw', db.campanhas, async () => {
+        await db.campanhas.clear();
+        if (campanhasRes.data!.length > 0) {
+          await db.campanhas.bulkPut(campanhasRes.data!);
+        }
+      });
     }
 
     if (!enviosRes.error && enviosRes.data !== null) {
-      localStorage.setItem(KEY_ENVIOS, JSON.stringify(enviosRes.data));
-      await db.envios.clear();
-      if (enviosRes.data.length > 0) {
-        await db.envios.bulkPut(enviosRes.data);
-      }
+      safePersistKey(KEY_ENVIOS, enviosRes.data);
+      await db.transaction('rw', db.envios, async () => {
+        await db.envios.clear();
+        if (enviosRes.data!.length > 0) {
+          await db.envios.bulkPut(enviosRes.data!);
+        }
+      });
     }
 
     if (!profilesRes.error && profilesRes.data !== null) {
-      localStorage.setItem(KEY_PROFILES, JSON.stringify(profilesRes.data));
+      safePersistKey(KEY_PROFILES, profilesRes.data);
       const atual = readJson<Profile | null>(KEY_CURRENT_USER, null);
       if (atual) {
         const atualizado = profilesRes.data.find((p: Profile) => p.id === atual.id);
         if (atualizado && atualizado.ativo) {
-          localStorage.setItem(KEY_CURRENT_USER, JSON.stringify(atualizado));
+          safePersistKey(KEY_CURRENT_USER, atualizado);
         } else {
+          delete memoryCache[KEY_CURRENT_USER];
           localStorage.removeItem(KEY_CURRENT_USER);
         }
       }
@@ -188,11 +211,11 @@ export async function sincronizarStorageComSupabase(): Promise<{ ok: boolean; er
       configsRes.data.forEach((row: any) => {
         if (row.chave) cfgMap[row.chave] = row.valor ?? '';
       });
-      localStorage.setItem(KEY_CONFIGS, JSON.stringify(cfgMap));
+      safePersistKey(KEY_CONFIGS, cfgMap);
     }
 
     if (!logsRes.error && logsRes.data !== null) {
-      localStorage.setItem(KEY_LOGS, JSON.stringify(logsRes.data));
+      safePersistKey(KEY_LOGS, logsRes.data);
     }
 
     window.dispatchEvent(new Event('amigos_caio_storage_update'));
@@ -228,6 +251,13 @@ export function configurarSincronizacaoAutomatica() {
       sincronizarComThrottle();
     }
   });
+
+  // Sincronização periódica automática a cada 30s enquanto a aba estiver visível
+  window.setInterval(() => {
+    if (document.visibilityState === 'visible' && navigator.onLine) {
+      sincronizarStorageComSupabase().catch(() => {});
+    }
+  }, 30000);
 
   // Realtime: atualiza automaticamente quando outro aparelho insere/edita/exclui registros
   try {
@@ -1179,6 +1209,7 @@ export function trocarUsuarioAtual(perfil: Profile) {
 }
 
 export function limparUsuarioAtual() {
+  delete memoryCache[KEY_CURRENT_USER];
   localStorage.removeItem(KEY_CURRENT_USER);
   window.dispatchEvent(new Event('amigos_caio_storage_update'));
 }
