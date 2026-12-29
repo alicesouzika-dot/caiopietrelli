@@ -39,6 +39,7 @@ import {
 } from '../lib/storageEngine';
 import { Campanha, Envio, Pet, Template, Tutor } from '../types/database';
 import { interpolarTemplate, checarTamanhoMensagem } from '../lib/template';
+import { extrairBairrosParaSelect, tutorCorrespondeLocalizacao } from '../lib/bairros';
 import { abrirWhatsAppWeb, gerarLinkWhatsApp } from '../lib/wa';
 import { dispararMensagemZApi, checarStatusZApi, ZApiStatusResponse } from '../lib/zapi';
 import { formatarTelefoneExibicao } from '../lib/telefone';
@@ -72,39 +73,23 @@ export const NovaCampanha: React.FC<NovaCampanhaProps> = ({ onNavigate }) => {
   // ==========================================
   // PASSO 1: PÚBLICO E FILTROS
   // ==========================================
-  const [bairrosSelecionados, setBairrosSelecionados] = useState<string[]>([]);
+  const [bairroSelecionado, setBairroSelecionado] = useState<string>('');
+  const [buscaRua, setBuscaRua] = useState<string>('');
   const [especieFiltro, setEspecieFiltro] = useState<string>('todas');
   const [sexoFiltro, setSexoFiltro] = useState<string>('todos');
   const [idadeFiltro, setIdadeFiltro] = useState<string>('todas');
 
-  const todosBairros = useMemo(() => {
-    const mapa = new Map<string, string>();
-    tutores.forEach((t) => {
-      const limpo = (t.bairro || '').trim();
-      if (!limpo) return;
-      const chave = limpo.toLocaleLowerCase('pt-BR');
-      if (!mapa.has(chave)) mapa.set(chave, limpo);
-    });
-    return Array.from(mapa.values()).sort((a, b) =>
-      a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
-    );
-  }, [tutores]);
+  const todosBairros = useMemo(() => extrairBairrosParaSelect(tutores), [tutores]);
 
   // Lista de destinatários resolvidos (1 mensagem por tutor ou pet)
   const destinatariosFiltrados = useMemo(() => {
     const lista: { tutor: Tutor; pet?: Pet }[] = [];
-    const bairrosNorm = new Set(
-      bairrosSelecionados.map((b) => b.trim().toLocaleLowerCase('pt-BR'))
-    );
 
     tutores.forEach((tutor) => {
       if (!tutor.ativo) return;
 
-      // Filtro de bairro
-      if (
-        bairrosNorm.size > 0 &&
-        !bairrosNorm.has((tutor.bairro || '').trim().toLocaleLowerCase('pt-BR'))
-      ) {
+      // Filtro de bairro e busca por rua/endereço
+      if (!tutorCorrespondeLocalizacao(tutor, bairroSelecionado, buscaRua)) {
         return;
       }
 
@@ -133,7 +118,7 @@ export const NovaCampanha: React.FC<NovaCampanhaProps> = ({ onNavigate }) => {
     });
 
     return lista;
-  }, [tutores, bairrosSelecionados, especieFiltro, sexoFiltro, idadeFiltro]);
+  }, [tutores, bairroSelecionado, buscaRua, especieFiltro, sexoFiltro, idadeFiltro]);
 
   // ==========================================
   // PASSO 2: MENSAGEM & PREVIEW
@@ -250,7 +235,8 @@ export const NovaCampanha: React.FC<NovaCampanhaProps> = ({ onNavigate }) => {
         template_id: templateAtual?.id || null,
         metodo: metodoDisparo,
         filtros_aplicados: {
-          bairros: bairrosSelecionados,
+          bairros: bairroSelecionado ? [bairroSelecionado] : [],
+          busca_rua: buscaRua.trim() || undefined,
           especies: especieFiltro !== 'todas' ? [especieFiltro] : [],
           sexos: sexoFiltro !== 'todos' ? [sexoFiltro] : [],
         },
@@ -564,42 +550,50 @@ export const NovaCampanha: React.FC<NovaCampanhaProps> = ({ onNavigate }) => {
                 1. Filtros Geográficos e Demográficos dos Pets
               </h3>
 
-              {/* Filtro por Bairros (Multi-select) */}
-              <div>
-                <label className="block text-xs font-semibold text-[#0B1020] mb-2">
-                  Bairros de Guapimirim (selecione para restringir ou deixe em branco para todos):
-                </label>
-                <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-1 border border-[#E4E7F0] rounded-lg bg-[#F7F8FC]">
-                  {todosBairros.map((b) => {
-                    const sel = bairrosSelecionados.includes(b);
-                    return (
+              {/* Filtro por Bairro (Select) e Busca por Nome da Rua */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <label className="block font-semibold text-[#0B1020] mb-1">
+                    Bairro de Guapimirim
+                  </label>
+                  <select
+                    value={bairroSelecionado}
+                    onChange={(e) => setBairroSelecionado(e.target.value)}
+                    className="w-full rounded-lg border border-[#E4E7F0] bg-white px-3 py-2 text-xs text-[#0B1020] focus:ring-1 focus:ring-[#06154E]"
+                  >
+                    <option value="">Todos os Bairros</option>
+                    {todosBairros.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[#0B1020] mb-1">
+                    Pesquisar Nome da Rua / Endereço
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={buscaRua}
+                      onChange={(e) => setBuscaRua(e.target.value)}
+                      placeholder="Ex: Senador Nelson Carneiro, Rua A..."
+                      className="w-full rounded-lg border border-[#E4E7F0] bg-white pl-3 pr-8 py-2 text-xs text-[#0B1020] placeholder-[#8A94B0] focus:ring-1 focus:ring-[#06154E]"
+                    />
+                    {buscaRua && (
                       <button
                         type="button"
-                        key={b}
-                        onClick={() => {
-                          setBairrosSelecionados((prev) =>
-                            sel ? prev.filter((item) => item !== b) : [...prev, b]
-                          );
-                        }}
-                        className={`text-xs px-2.5 py-1 rounded-md transition-colors ${
-                          sel
-                            ? 'bg-[#06154E] text-white font-bold shadow-2xs'
-                            : 'bg-white text-[#5A6382] hover:bg-[#EEF1FA] border border-[#E4E7F0]'
-                        }`}
+                        onClick={() => setBuscaRua('')}
+                        className="absolute right-2.5 top-2 text-[#5A6382] hover:text-[#0B1020]"
+                        title="Limpar pesquisa"
                       >
-                        {b}
+                        <X className="h-3.5 w-3.5" />
                       </button>
-                    );
-                  })}
+                    )}
+                  </div>
                 </div>
-                {bairrosSelecionados.length > 0 && (
-                  <button
-                    onClick={() => setBairrosSelecionados([])}
-                    className="mt-1 text-[11px] font-semibold text-[#0A2472] hover:underline"
-                  >
-                    Limpar bairros (selecionar todos)
-                  </button>
-                )}
               </div>
 
               {/* Filtros de Espécie e Sexo */}
@@ -990,7 +984,12 @@ export const NovaCampanha: React.FC<NovaCampanhaProps> = ({ onNavigate }) => {
             <div className="flex justify-between">
               <span className="text-[#5A6382]">Bairros Alvo:</span>
               <span className="text-[#0B1020]">
-                {bairrosSelecionados.length > 0 ? bairrosSelecionados.join(', ') : 'Todos os bairros'}
+                {[
+                  bairroSelecionado || 'Todos os bairros',
+                  buscaRua.trim() ? `Rua: "${buscaRua.trim()}"` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </span>
             </div>
           </div>

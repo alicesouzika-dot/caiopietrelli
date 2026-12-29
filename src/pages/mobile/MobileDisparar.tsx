@@ -30,6 +30,7 @@ import { db } from '../../lib/db';
 import { listarTemplates, listarTutores, sincronizarStorageComSupabase } from '../../lib/storageEngine';
 import { Tutor, Pet, Template, Envio } from '../../types/database';
 import { interpolarTemplate, VARIAVEIS_DISPONIVEIS } from '../../lib/template';
+import { extrairBairrosParaSelect, tutorCorrespondeLocalizacao } from '../../lib/bairros';
 import { gerarLinkWhatsApp } from '../../lib/wa';
 import { dispararMensagemZApi } from '../../lib/zapi';
 import { formatarTelefoneExibicao, normalizarParaE164 } from '../../lib/telefone';
@@ -80,6 +81,7 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
 
   // Filtros (Etapa 1)
   const [filtroBairro, setFiltroBairro] = useState('Todos os Bairros');
+  const [buscaRua, setBuscaRua] = useState('');
   const [filtroEspecie, setFiltroEspecie] = useState<'todas' | 'cao' | 'gato'>('todas');
   const [filtroSexo, setFiltroSexo] = useState<'todos' | 'macho' | 'femea'>('todos');
   const [filtroCastrado, setFiltroCastrado] = useState<'todos' | 'sim' | 'nao'>('todos');
@@ -161,22 +163,9 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
     };
   }, []);
 
-  // Lista dinâmica de bairros extraída diretamente dos tutores cadastrados (atualiza automaticamente ao editar bairro)
+  // Lista limpa e dinâmica de bairros para o select
   const bairrosDisponiveis = useMemo(() => {
-    const mapa = new Map<string, string>();
-    for (const t of todosTutores) {
-      if (t.ativo === false) continue;
-      const limpo = (t.bairro || '').trim();
-      if (!limpo) continue;
-      const chave = limpo.toLocaleLowerCase('pt-BR');
-      if (!mapa.has(chave)) {
-        mapa.set(chave, limpo);
-      }
-    }
-    const ordenados = Array.from(mapa.values()).sort((a, b) =>
-      a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
-    );
-    return ['Todos os Bairros', ...ordenados];
+    return ['Todos os Bairros', ...extrairBairrosParaSelect(todosTutores)];
   }, [todosTutores]);
 
   // Calcular lista de destinatários filtrados (inclui tutores sem pet quando não há filtro de pet ativo)
@@ -195,15 +184,10 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
       else petsPorTutor.set(pet.tutor_id, [pet]);
     }
 
-    const bairroFiltroNorm = filtroBairro.trim().toLocaleLowerCase('pt-BR');
-
     return todosTutores
       .map((tutor) => {
         if (tutor.ativo === false) return null;
-        if (
-          filtroBairro !== 'Todos os Bairros' &&
-          (tutor.bairro || '').trim().toLocaleLowerCase('pt-BR') !== bairroFiltroNorm
-        ) {
+        if (!tutorCorrespondeLocalizacao(tutor, filtroBairro, buscaRua)) {
           return null;
         }
 
@@ -240,6 +224,7 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
     todosTutores,
     todosPets,
     filtroBairro,
+    buscaRua,
     filtroEspecie,
     filtroSexo,
     filtroCastrado,
@@ -836,6 +821,35 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              {/* Pesquisar Nome da Rua */}
+              <div className="mb-3">
+                <label className="block text-xs font-semibold text-[#0B1020] mb-1">
+                  Pesquisar Nome da Rua / Endereço
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={buscaRua}
+                    onChange={(e) => setBuscaRua(e.target.value)}
+                    placeholder="Ex: Senador Nelson Carneiro, Rua A..."
+                    className="w-full h-11 pl-3 pr-9 text-sm rounded-xl border border-[#E4E7F0] bg-[#F7F8FC] focus:bg-white focus:border-[#06154E] focus:outline-none"
+                  />
+                  {buscaRua && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hapticTouch();
+                        setBuscaRua('');
+                      }}
+                      className="absolute right-3 top-3 text-[#5A6382]"
+                      title="Limpar pesquisa"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Espécie */}
