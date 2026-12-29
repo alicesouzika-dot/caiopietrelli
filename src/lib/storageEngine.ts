@@ -78,6 +78,25 @@ function writeJson(key: string, data: any) {
 let syncIniciado = false;
 let autoSyncConfigurado = false;
 let ultimoSyncTimestamp = 0;
+let mutacaoEpoch = 0;
+let escritasEmAndamento = 0;
+let ultimaMutacaoTimestamp = 0;
+
+function iniciarMutacaoLocal() {
+  mutacaoEpoch++;
+  ultimaMutacaoTimestamp = Date.now();
+}
+
+function rastrearEscritaRemota(promessa: PromiseLike<any>) {
+  escritasEmAndamento++;
+  ultimaMutacaoTimestamp = Date.now();
+  Promise.resolve(promessa)
+    .catch(() => {})
+    .finally(() => {
+      escritasEmAndamento = Math.max(0, escritasEmAndamento - 1);
+      ultimaMutacaoTimestamp = Date.now();
+    });
+}
 
 /**
  * Busca todos os registros de uma tabela no Supabase usando paginação (evita o limite padrão de 1000 linhas)
@@ -114,8 +133,17 @@ async function fetchAllFromSupabase(
 /**
  * Baixa dados reais do Supabase e atualiza o cache local reativo (inclusive listas vazias após exclusão)
  */
-export async function sincronizarStorageComSupabase(): Promise<{ ok: boolean; erro?: string }> {
+export async function sincronizarStorageComSupabase(
+  forcar: boolean = false
+): Promise<{ ok: boolean; erro?: string }> {
   if (!isSupabaseConfigured || !supabase) return { ok: false, erro: 'Supabase não configurado' };
+
+  // Evita que um sync automático em segundo plano sobrescreva uma edição/exclusão recém-feita
+  if (!forcar && (escritasEmAndamento > 0 || Date.now() - ultimaMutacaoTimestamp < 8000)) {
+    return { ok: true };
+  }
+
+  const epochAntes = mutacaoEpoch;
 
   try {
     ultimoSyncTimestamp = Date.now();
@@ -141,6 +169,12 @@ export async function sincronizarStorageComSupabase(): Promise<{ ok: boolean; er
 
     if (tutoresRes.error) {
       return { ok: false, erro: tutoresRes.error.message || 'Falha ao conectar ao Supabase' };
+    }
+
+    // Se o usuário editou ou excluiu algo enquanto os dados estavam sendo baixados,
+    // descarta este snapshot antigo para não "ressuscitar" registros excluídos ou reverter edições.
+    if (mutacaoEpoch !== epochAntes || escritasEmAndamento > 0) {
+      return { ok: true };
     }
 
     if (!tutoresRes.error && tutoresRes.data !== null) {
@@ -239,11 +273,11 @@ export function configurarSincronizacaoAutomatica() {
 
   const sincronizarComThrottle = () => {
     if (!navigator.onLine) return;
+    if (escritasEmAndamento > 0 || Date.now() - ultimaMutacaoTimestamp < 8000) return;
     if (Date.now() - ultimoSyncTimestamp < 5000) return;
     sincronizarStorageComSupabase().catch(() => {});
   };
 
-  window.addEventListener('focus', sincronizarComThrottle);
   window.addEventListener('online', () => {
     sincronizarStorageComSupabase().catch(() => {});
   });
@@ -349,6 +383,7 @@ export function salvarTutor(
   tutorInput: Partial<Tutor> & { id?: string; nome_completo: string; cpf?: string; telefone_e164?: string },
   petsNovos?: Partial<Pet>[]
 ): Tutor {
+  iniciarMutacaoLocal();
   const tutores = readJson<Tutor[]>(KEY_TUTORES, []);
   const pets = readJson<Pet[]>(KEY_PETS, []);
   const cpfLimpo = limparCPF(tutorInput.cpf);
@@ -427,7 +462,7 @@ export function salvarTutor(
 
   if (isSupabaseConfigured && supabase) {
     const { pets: _ignorePets, ...tutorRow } = tutorFinal as any;
-    supabase
+    const req = supabase
       .from('tutores')
       .upsert(
         {
@@ -446,17 +481,17 @@ export function salvarTutor(
         },
         { onConflict: 'id' }
       )
-      .then(({ error }) => {
-        if (error) console.error('Erro ao salvar tutor no Supabase:', error.message);
-        else if (petsParaSupabase.length > 0 && supabase) {
-          supabase
+      .then(async ({ error }) => {
+        if (error) {
+          console.error('Erro ao salvar tutor no Supabase:', error.message);
+        } else if (petsParaSupabase.length > 0 && supabase) {
+          const { error: petErr } = await supabase
             .from('pets')
-            .upsert(petsParaSupabase, { onConflict: 'id' })
-            .then(({ error: petErr }) => {
-              if (petErr) console.error('Erro ao salvar pets no Supabase:', petErr.message);
-            });
+            .upsert(petsParaSupabase, { onConflict: 'id' });
+          if (petErr) console.error('Erro ao salvar pets no Supabase:', petErr.message);
         }
       });
+    rastrearEscritaRemota(req);
   }
 
   return tutorFinal;
@@ -686,6 +721,7 @@ export async function importarLoteTutoresEPets(
 }
 
 export function excluirTutor(id: string): boolean {
+  iniciarMutacaoLocal();
   let tutores = readJson<Tutor[]>(KEY_TUTORES, []);
   let pets = readJson<Pet[]>(KEY_PETS, []);
 
@@ -702,19 +738,21 @@ export function excluirTutor(id: string): boolean {
   }
 
   if (isSupabaseConfigured && supabase && UUID_REGEX.test(id)) {
-    supabase
+    const req = supabase
       .from('tutores')
       .delete()
       .eq('id', id)
       .then(({ error }) => {
         if (error) console.error('Erro ao excluir tutor no Supabase:', error.message);
       });
+    rastrearEscritaRemota(req);
   }
 
   return true;
 }
 
 export function salvarPet(pet: Partial<Pet> & { tutor_id: string; nome: string }): Pet {
+  iniciarMutacaoLocal();
   const pets = readJson<Pet[]>(KEY_PETS, []);
   const agora = new Date().toISOString();
 
@@ -748,7 +786,7 @@ export function salvarPet(pet: Partial<Pet> & { tutor_id: string; nome: string }
   db.pets.put(petFinal).catch(() => {});
 
   if (isSupabaseConfigured && supabase) {
-    supabase
+    const req = supabase
       .from('pets')
       .upsert(
         {
@@ -767,25 +805,28 @@ export function salvarPet(pet: Partial<Pet> & { tutor_id: string; nome: string }
       .then(({ error }) => {
         if (error) console.error('Erro ao salvar pet no Supabase:', error.message);
       });
+    rastrearEscritaRemota(req);
   }
 
   return petFinal;
 }
 
 export function excluirPet(petId: string): boolean {
+  iniciarMutacaoLocal();
   let pets = readJson<Pet[]>(KEY_PETS, []);
   pets = pets.filter((p) => p.id !== petId);
   writeJson(KEY_PETS, pets);
   db.pets.delete(petId).catch(() => {});
 
   if (isSupabaseConfigured && supabase && UUID_REGEX.test(petId)) {
-    supabase
+    const req = supabase
       .from('pets')
       .delete()
       .eq('id', petId)
       .then(({ error }) => {
         if (error) console.error('Erro ao excluir pet no Supabase:', error.message);
       });
+    rastrearEscritaRemota(req);
   }
 
   return true;

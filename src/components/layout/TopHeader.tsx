@@ -41,7 +41,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const handleSincronizarAgora = async () => {
     if (sincronizando) return;
     setSincronizando(true);
-    const res = await sincronizarStorageComSupabase();
+    const res = await sincronizarStorageComSupabase(true);
     setSincronizando(false);
     if (res.ok) {
       toast.success('Dados atualizados com a nuvem!');

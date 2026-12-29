@@ -33,6 +33,7 @@ import { abrirWhatsAppWeb } from '../../lib/wa';
 import { hapticTouch, hapticSuccess, hapticError } from '../../lib/haptics';
 import { useAuth } from '../../contexts/AuthContext';
 import { enfileirarAcaoOffline } from '../../lib/sync';
+import { excluirTutor } from '../../lib/storageEngine';
 
 interface MobileTutoresProps {
   onAbrirCadastroRapido: () => void;
@@ -273,8 +274,10 @@ export const MobileTutores: React.FC<MobileTutoresProps> = ({
       return;
     }
     if (confirm(`Excluir o cadastro de ${tutor.nome_completo}?`)) {
-      await db.tutores.delete(tutor.id);
-      await enfileirarAcaoOffline('EXCLUIR_TUTOR', { id: tutor.id });
+      excluirTutor(tutor.id);
+      if (!navigator.onLine) {
+        await enfileirarAcaoOffline('EXCLUIR_TUTOR', { id: tutor.id });
+      }
       setTutorSelecionado(null);
       carregarTutores();
       hapticSuccess();
