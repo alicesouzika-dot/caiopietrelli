@@ -23,6 +23,7 @@ import {
 } from '../types/database';
 import { limparCPF } from './cpf';
 import { normalizarParaE164 } from './telefone';
+import { formatarNomeProprio } from './nome';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { db } from './db';
 
@@ -371,6 +372,7 @@ export function salvarTutor(
     tutorFinal = {
       ...existente,
       ...tutorInput,
+      nome_completo: formatarNomeProprio(tutorInput.nome_completo || existente.nome_completo),
       id: ensureUuid(existente.id),
       cpf: tutorInput.id ? cpfLimpo : (cpfLimpo || existente.cpf || ''),
       telefone_original: tutorInput.id
@@ -385,7 +387,7 @@ export function salvarTutor(
   } else {
     tutorFinal = {
       id: ensureUuid(tutorInput.id),
-      nome_completo: tutorInput.nome_completo.trim(),
+      nome_completo: formatarNomeProprio(tutorInput.nome_completo),
       cpf: cpfLimpo,
       telefone_original: tutorInput.telefone_original || telNormalizado,
       telefone_e164: telNormalizado,
@@ -409,7 +411,7 @@ export function salvarTutor(
       const novoPet: Pet = {
         id: ensureUuid(p.id),
         tutor_id: tutorFinal.id,
-        nome: p.nome || 'Pet',
+        nome: formatarNomeProprio(p.nome) || 'Pet',
         sexo: p.sexo || 'Não informado',
         idade: p.idade || '',
         especie: p.especie || 'Cão',
@@ -518,10 +520,11 @@ export async function importarLoteTutoresEPets(
       tutorFinal = {
         ...ex,
         id: ensureUuid(ex.id),
-        nome_completo:
+        nome_completo: formatarNomeProprio(
           ex.nome_completo && ex.nome_completo !== 'Tutor a identificar'
             ? ex.nome_completo
-            : l.nomeCompleto.trim(),
+            : l.nomeCompleto
+        ),
         cpf: cpfLimpo || ex.cpf || '',
         telefone_original: l.telefoneOriginal || ex.telefone_original || telE164,
         telefone_e164: telE164 || ex.telefone_e164 || '',
@@ -534,7 +537,7 @@ export async function importarLoteTutoresEPets(
     } else {
       tutorFinal = {
         id: crypto.randomUUID(),
-        nome_completo: l.nomeCompleto.trim() || 'Tutor a identificar',
+        nome_completo: formatarNomeProprio(l.nomeCompleto) || 'Tutor a identificar',
         cpf: cpfLimpo,
         telefone_original: l.telefoneOriginal || telE164,
         telefone_e164: telE164,
@@ -562,7 +565,7 @@ export async function importarLoteTutoresEPets(
     });
 
     if (l.nomePet && l.nomePet.trim()) {
-      const nomePetLimpo = l.nomePet.trim();
+      const nomePetLimpo = formatarNomeProprio(l.nomePet);
       const petExistenteIdx = pets.findIndex(
         (p) =>
           p.tutor_id === tutorFinal.id &&
@@ -718,13 +721,19 @@ export function salvarPet(pet: Partial<Pet> & { tutor_id: string; nome: string }
   let petFinal: Pet;
   const idx = pets.findIndex((p) => pet.id && p.id === pet.id);
   if (idx >= 0) {
-    petFinal = { ...pets[idx], ...pet, id: ensureUuid(pets[idx].id), atualizado_em: agora };
+    petFinal = {
+      ...pets[idx],
+      ...pet,
+      nome: formatarNomeProprio(pet.nome || pets[idx].nome),
+      id: ensureUuid(pets[idx].id),
+      atualizado_em: agora,
+    };
     pets[idx] = petFinal;
   } else {
     petFinal = {
       id: ensureUuid(pet.id),
       tutor_id: pet.tutor_id,
-      nome: pet.nome,
+      nome: formatarNomeProprio(pet.nome),
       sexo: pet.sexo || 'Não informado',
       idade: pet.idade || '',
       especie: pet.especie || 'Cão',

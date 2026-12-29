@@ -3,6 +3,7 @@
  */
 
 import { Pet, Tutor } from '../types/database';
+import { formatarNomeProprio } from './nome';
 
 export interface InterpolationContext {
   tutor?: Partial<Tutor>;
@@ -21,10 +22,10 @@ export function interpolarTemplate(
 ): string {
   if (!textoTemplate) return '';
 
-  const nomeCompleto = contexto.tutor?.nome_completo?.trim() || 'Tutor(a)';
+  const nomeCompleto = formatarNomeProprio(contexto.tutor?.nome_completo) || 'Tutor(a)';
   const nomeTutor = nomeCompleto.split(/\s+/)[0] || nomeCompleto;
 
-  const nomePet = contexto.pet?.nome?.trim() || 'seu pet';
+  const nomePet = formatarNomeProprio(contexto.pet?.nome) || 'seu pet';
   const especie = contexto.pet?.especie?.trim() || 'pet';
   const bairro = contexto.tutor?.bairro?.trim() || 'Guapimirim';
   const assinatura = contexto.assinatura?.trim() || 'Gabinete Amigos do Caio';

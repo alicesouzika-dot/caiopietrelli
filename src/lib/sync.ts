@@ -6,6 +6,7 @@
 import { db, FilaItem } from './db';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { Pet } from '../types/database';
+import { formatarNomeProprio } from './nome';
 import { INITIAL_TUTORES, INITIAL_TEMPLATES, INITIAL_CAMPANHAS, INITIAL_ENVIOS } from './mockData';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -173,6 +174,7 @@ export async function sincronizarPush(): Promise<{ processados: number; falhas: 
           const { tutor, pet } = item.payload;
           const tutorPayload = {
             ...tutor,
+            nome_completo: formatarNomeProprio(tutor.nome_completo || tutor.nome),
             cpf: tutor.cpf && tutor.cpf.trim() ? tutor.cpf.trim() : null,
           };
           const { data: tutorData, error: tutorErr } = await supabase
@@ -185,18 +187,24 @@ export async function sincronizarPush(): Promise<{ processados: number; falhas: 
 
           if (pet && tutorData) {
             pet.tutor_id = tutorData.id;
+            if (pet.nome) pet.nome = formatarNomeProprio(pet.nome);
             const { error: petErr } = await supabase.from('pets').upsert(pet, { onConflict: 'id' });
             if (petErr) throw petErr;
           }
         } else if (item.tipo === 'CRIAR_TUTOR' || item.tipo === 'ATUALIZAR_TUTOR') {
           const tutorPayload = {
             ...item.payload,
+            nome_completo: formatarNomeProprio(item.payload.nome_completo || item.payload.nome),
             cpf: item.payload.cpf && item.payload.cpf.trim() ? item.payload.cpf.trim() : null,
           };
           const { error } = await supabase.from('tutores').upsert(tutorPayload, { onConflict: 'id' });
           if (error) throw error;
         } else if (item.tipo === 'CRIAR_PET') {
-          const { error } = await supabase.from('pets').upsert(item.payload, { onConflict: 'id' });
+          const petPayload = {
+            ...item.payload,
+            nome: formatarNomeProprio(item.payload.nome),
+          };
+          const { error } = await supabase.from('pets').upsert(petPayload, { onConflict: 'id' });
           if (error) throw error;
         } else if (item.tipo === 'REGISTRAR_ENVIO' || item.tipo === 'CRIAR_ENVIO') {
           const envio = item.payload;
