@@ -217,7 +217,7 @@ export const Configuracoes: React.FC = () => {
             {/* Instance ID */}
             <div>
               <label className="block font-semibold text-[#0B1020] mb-1">
-                ID da Instância (Instance ID)
+                ID da instância
               </label>
               <div className="relative">
                 <input
@@ -225,7 +225,7 @@ export const Configuracoes: React.FC = () => {
                   disabled={!isAdmin}
                   value={configs['zapi_instance_id'] || ''}
                   onChange={(e) => handleChange('zapi_instance_id', e.target.value)}
-                  placeholder="Ex: 3B95C...12"
+                  placeholder="Cole o ID da instância"
                   className="w-full rounded-lg border border-[#E4E7F0] pr-9 pl-3 py-2 font-mono text-xs text-[#0B1020]"
                 />
                 <button
@@ -236,12 +236,15 @@ export const Configuracoes: React.FC = () => {
                   {revelarInstanceId ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+              <p className="text-[11px] text-[#5A6382] mt-1">
+                No Z-API: <b>Credenciais → ID da instância</b> (não cole o link "API da instância").
+              </p>
             </div>
 
             {/* Token */}
             <div>
               <label className="block font-semibold text-[#0B1020] mb-1">
-                Token da Instância
+                Token da instância
               </label>
               <div className="relative">
                 <input
@@ -249,7 +252,7 @@ export const Configuracoes: React.FC = () => {
                   disabled={!isAdmin}
                   value={configs['zapi_token'] || ''}
                   onChange={(e) => handleChange('zapi_token', e.target.value)}
-                  placeholder="Ex: 8E7A...3F"
+                  placeholder="Cole o Token da instância"
                   className="w-full rounded-lg border border-[#E4E7F0] pr-9 pl-3 py-2 font-mono text-xs text-[#0B1020]"
                 />
                 <button
@@ -260,12 +263,15 @@ export const Configuracoes: React.FC = () => {
                   {revelarToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+              <p className="text-[11px] text-[#5A6382] mt-1">
+                No Z-API: <b>Credenciais → Token da instância</b>.
+              </p>
             </div>
 
             {/* Client Token */}
             <div>
               <label className="block font-semibold text-[#0B1020] mb-1">
-                Client Token de Segurança
+                Token de segurança da conta (Opcional)
               </label>
               <div className="relative">
                 <input
@@ -273,7 +279,7 @@ export const Configuracoes: React.FC = () => {
                   disabled={!isAdmin}
                   value={configs['zapi_client_token'] || ''}
                   onChange={(e) => handleChange('zapi_client_token', e.target.value)}
-                  placeholder="Ex: F180...99"
+                  placeholder="Opcional — Client-Token"
                   className="w-full rounded-lg border border-[#E4E7F0] pr-9 pl-3 py-2 font-mono text-xs text-[#0B1020]"
                 />
                 <button
@@ -284,6 +290,9 @@ export const Configuracoes: React.FC = () => {
                   {revelarClientToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+              <p className="text-[11px] text-[#5A6382] mt-1">
+                No Z-API: menu <b>Segurança → Token de segurança da conta</b> (deixe em branco se não estiver ativado).
+              </p>
             </div>
           </div>
 
