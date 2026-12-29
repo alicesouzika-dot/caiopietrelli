@@ -80,7 +80,7 @@ export const Configuracoes: React.FC = () => {
   const handleTestarConexao = async () => {
     setTestandoConexao(true);
     try {
-      const res = await checarStatusZApi();
+      const res = await checarStatusZApi(configs);
       setStatusConexao(res);
     } finally {
       setTestandoConexao(false);
@@ -271,7 +271,7 @@ export const Configuracoes: React.FC = () => {
             {/* Client Token */}
             <div>
               <label className="block font-semibold text-[#0B1020] mb-1">
-                Token de segurança da conta (Opcional)
+                Token de segurança da conta (Client-Token) *
               </label>
               <div className="relative">
                 <input
@@ -279,7 +279,7 @@ export const Configuracoes: React.FC = () => {
                   disabled={!isAdmin}
                   value={configs['zapi_client_token'] || ''}
                   onChange={(e) => handleChange('zapi_client_token', e.target.value)}
-                  placeholder="Opcional — Client-Token"
+                  placeholder="Cole o Token de segurança da conta"
                   className="w-full rounded-lg border border-[#E4E7F0] pr-9 pl-3 py-2 font-mono text-xs text-[#0B1020]"
                 />
                 <button
@@ -291,10 +291,21 @@ export const Configuracoes: React.FC = () => {
                 </button>
               </div>
               <p className="text-[11px] text-[#5A6382] mt-1">
-                No Z-API: menu <b>Segurança → Token de segurança da conta</b> (deixe em branco se não estiver ativado).
+                Obrigatório no Z-API: menu <b>Segurança → Token de segurança da conta</b>.
               </p>
             </div>
           </div>
+
+          {/* Diagnóstico detalhado caso a conexão falhe */}
+          {statusConexao && !statusConexao.connected && statusConexao.error && (
+            <div className="flex items-start gap-2.5 rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">Motivo retornado pelo Z-API:</p>
+                <p className="mt-0.5 text-amber-800">{statusConexao.error}</p>
+              </div>
+            </div>
+          )}
 
           {/* Instruções para ler o QR Code se desconectado */}
           {!statusConexao?.connected && (

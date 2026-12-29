@@ -23,8 +23,10 @@ export interface ZApiSendResult {
 /**
  * Consulta o status da conexão da instância Z-API
  */
-export async function checarStatusZApi(): Promise<ZApiStatusResponse> {
-  const configs = listarConfiguracoes();
+export async function checarStatusZApi(
+  overrideConfigs?: Record<string, string>
+): Promise<ZApiStatusResponse> {
+  const configs = overrideConfigs ? { ...listarConfiguracoes(), ...overrideConfigs } : listarConfiguracoes();
   const instanceId = configs['zapi_instance_id']?.trim();
   const token = configs['zapi_token']?.trim();
   const clientToken = configs['zapi_client_token']?.trim();
@@ -40,8 +42,8 @@ export async function checarStatusZApi(): Promise<ZApiStatusResponse> {
     };
   }
 
-  // 1. Tenta chamar a Edge Function se Supabase estiver ativo
-  if (isSupabaseConfigured && supabase) {
+  // 1. Tenta chamar a Edge Function se Supabase estiver ativo e não houver override local em edição
+  if (!overrideConfigs && isSupabaseConfigured && supabase) {
     try {
       const { data, error } = await supabase.functions.invoke('zapi-status');
       if (!error && data) {
@@ -76,15 +78,21 @@ export async function checarStatusZApi(): Promise<ZApiStatusResponse> {
         connected: Boolean(data?.connected),
         smartphoneConnected: Boolean(data?.smartphoneConnected),
         session: data?.connected ? 'CONNECTED' : 'DISCONNECTED',
+        error: data?.connected ? undefined : (data?.error || data?.message || 'Instância aguardando leitura do QR Code no painel do Z-API.'),
         source: 'direct',
       };
     }
+
+    const rawErro = data?.error || data?.message || `HTTP ${res.status} ao consultar Z-API`;
+    const erroAmigavel = String(rawErro).toLowerCase().includes('client-token')
+      ? 'Token de segurança da conta (Client-Token) obrigatório! No painel da Z-API, vá em Segurança → Token de segurança da conta, ative/copie o token e cole no 3º campo acima.'
+      : rawErro;
 
     return {
       connected: false,
       smartphoneConnected: false,
       session: 'ERROR',
-      error: data?.message || `HTTP ${res.status} ao consultar Z-API`,
+      error: erroAmigavel,
       source: 'direct',
     };
   } catch (err: any) {
@@ -92,7 +100,7 @@ export async function checarStatusZApi(): Promise<ZApiStatusResponse> {
       connected: false,
       smartphoneConnected: false,
       session: 'ERROR',
-      error: 'Instância inacessível ou bloqueada por CORS no navegador. Em produção, utilize a Edge Function.',
+      error: 'Instância inacessível ou erro de rede ao consultar a Z-API.',
       source: 'direct',
     };
   }
