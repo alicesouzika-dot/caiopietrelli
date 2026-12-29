@@ -75,6 +75,8 @@ export const Importar: React.FC<ImportarProps> = ({ onNavigate }) => {
     atualizados: number;
     petsAdicionados: number;
     ignorados: number;
+    sincronizadoNuvem: boolean;
+    erroNuvem?: string;
   } | null>(null);
 
   // Handlers
@@ -117,10 +119,11 @@ export const Importar: React.FC<ImportarProps> = ({ onNavigate }) => {
 
     const ignorados = resultado.totalInvalidas;
 
-    const { criados, atualizados, petsAdicionados } = await importarLoteTutoresEPets(
-      linhasValidasOuDuplicadas,
-      (pct) => setProgresso(pct)
-    );
+    const { criados, atualizados, petsAdicionados, sincronizadoNuvem, erroNuvem } =
+      await importarLoteTutoresEPets(
+        linhasValidasOuDuplicadas,
+        (pct) => setProgresso(pct)
+      );
 
     // Registra na auditoria
     adicionarAuditLog({
@@ -136,10 +139,18 @@ export const Importar: React.FC<ImportarProps> = ({ onNavigate }) => {
         atualizados,
         pets_adicionados: petsAdicionados,
         ignorados,
+        sincronizado_nuvem: sincronizadoNuvem,
       },
     });
 
-    setResumoFinal({ criados, atualizados, petsAdicionados, ignorados });
+    setResumoFinal({
+      criados,
+      atualizados,
+      petsAdicionados,
+      ignorados,
+      sincronizadoNuvem,
+      erroNuvem,
+    });
     setProcessando(false);
     setEtapa(4);
   };
@@ -610,12 +621,28 @@ export const Importar: React.FC<ImportarProps> = ({ onNavigate }) => {
 
           <div>
             <h3 className="text-xl font-bold text-[#0B1020]">
-              Importação Concluída com Sucesso!
+              {resumoFinal.sincronizadoNuvem
+                ? 'Importação Concluída e Sincronizada na Nuvem!'
+                : 'Importação Salva Apenas Localmente (Sem Conexão com a Nuvem)'}
             </h3>
             <p className="text-xs text-[#5A6382] mt-1">
-              Os dados foram processados e persistidos na base de tutores de Guapimirim.
+              {resumoFinal.sincronizadoNuvem
+                ? 'Os dados foram gravados no Supabase e já estão disponíveis em todos os aparelhos.'
+                : 'Os dados foram salvos neste navegador, mas não conseguiram ser enviados ao servidor Supabase. Verifique se o projeto Supabase está ativo.'}
             </p>
           </div>
+
+          {!resumoFinal.sincronizadoNuvem && (
+            <div className="max-w-2xl mx-auto rounded-xl border border-amber-300 bg-amber-50 p-4 text-left text-xs text-amber-900 flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">Atenção: falha na sincronização com o banco de dados</p>
+                <p className="mt-0.5 text-amber-800">
+                  {resumoFinal.erroNuvem || 'Servidor Supabase indisponível ou pausado.'} Enquanto o servidor não estiver ativo, outros aparelhos não verão esta lista.
+                </p>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 max-w-2xl mx-auto text-left">
             <div className="rounded-xl border border-[#E4E7F0] bg-[#F7F8FC] p-4">

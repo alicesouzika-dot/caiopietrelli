@@ -63,14 +63,49 @@ function writeJson(key: string, data: any) {
 }
 
 let syncIniciado = false;
+let autoSyncConfigurado = false;
+let ultimoSyncTimestamp = 0;
+
+/**
+ * Busca todos os registros de uma tabela no Supabase usando paginação (evita o limite padrão de 1000 linhas)
+ */
+async function fetchAllFromSupabase(
+  table: string,
+  orderColumn: string,
+  ascending: boolean
+): Promise<{ data: any[] | null; error: any }> {
+  if (!supabase) return { data: null, error: new Error('Supabase não configurado') };
+  const pageSize = 1000;
+  let from = 0;
+  const allRows: any[] = [];
+
+  while (true) {
+    const { data, error } = await supabase
+      .from(table)
+      .select('*')
+      .order(orderColumn, { ascending })
+      .range(from, from + pageSize - 1);
+
+    if (error) {
+      return { data: null, error };
+    }
+    if (!data || data.length === 0) break;
+    allRows.push(...data);
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return { data: allRows, error: null };
+}
 
 /**
  * Baixa dados reais do Supabase e atualiza o cache local reativo (inclusive listas vazias após exclusão)
  */
-export async function sincronizarStorageComSupabase(): Promise<void> {
-  if (!isSupabaseConfigured || !supabase) return;
+export async function sincronizarStorageComSupabase(): Promise<{ ok: boolean; erro?: string }> {
+  if (!isSupabaseConfigured || !supabase) return { ok: false, erro: 'Supabase não configurado' };
 
   try {
+    ultimoSyncTimestamp = Date.now();
     const [
       tutoresRes,
       petsRes,
@@ -81,15 +116,19 @@ export async function sincronizarStorageComSupabase(): Promise<void> {
       configsRes,
       logsRes,
     ] = await Promise.all([
-      supabase.from('tutores').select('*').order('nome_completo', { ascending: true }),
-      supabase.from('pets').select('*').order('criado_em', { ascending: true }),
-      supabase.from('templates').select('*').order('criado_em', { ascending: false }),
-      supabase.from('campanhas').select('*').order('criado_em', { ascending: false }),
-      supabase.from('envios').select('*').order('criado_em', { ascending: false }),
+      fetchAllFromSupabase('tutores', 'nome_completo', true),
+      fetchAllFromSupabase('pets', 'criado_em', true),
+      fetchAllFromSupabase('templates', 'criado_em', false),
+      fetchAllFromSupabase('campanhas', 'criado_em', false),
+      fetchAllFromSupabase('envios', 'criado_em', false),
       supabase.from('profiles').select('*').order('criado_em', { ascending: true }),
       supabase.from('configuracoes').select('*'),
       supabase.from('audit_log').select('*').order('criado_em', { ascending: false }).limit(200),
     ]);
+
+    if (tutoresRes.error) {
+      return { ok: false, erro: tutoresRes.error.message || 'Falha ao conectar ao Supabase' };
+    }
 
     if (!tutoresRes.error && tutoresRes.data !== null) {
       localStorage.setItem(KEY_TUTORES, JSON.stringify(tutoresRes.data));
@@ -157,8 +196,58 @@ export async function sincronizarStorageComSupabase(): Promise<void> {
     }
 
     window.dispatchEvent(new Event('amigos_caio_storage_update'));
-  } catch (err) {
+    window.dispatchEvent(new Event('amigos_caio_sync_completed'));
+    return { ok: true };
+  } catch (err: any) {
     console.warn('Falha ao sincronizar cache com Supabase:', err);
+    return { ok: false, erro: err?.message || 'Erro de rede ao conectar ao Supabase' };
+  }
+}
+
+/**
+ * Configura sincronização automática entre aparelhos (ao voltar para a aba, reconectar internet ou via Realtime)
+ */
+export function configurarSincronizacaoAutomatica() {
+  if (autoSyncConfigurado || typeof window === 'undefined' || !isSupabaseConfigured || !supabase) {
+    return;
+  }
+  autoSyncConfigurado = true;
+
+  const sincronizarComThrottle = () => {
+    if (!navigator.onLine) return;
+    if (Date.now() - ultimoSyncTimestamp < 5000) return;
+    sincronizarStorageComSupabase().catch(() => {});
+  };
+
+  window.addEventListener('focus', sincronizarComThrottle);
+  window.addEventListener('online', () => {
+    sincronizarStorageComSupabase().catch(() => {});
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      sincronizarComThrottle();
+    }
+  });
+
+  // Realtime: atualiza automaticamente quando outro aparelho insere/edita/exclui registros
+  try {
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const agendarSync = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        sincronizarStorageComSupabase().catch(() => {});
+      }, 1000);
+    };
+
+    supabase
+      .channel('amigos-caio-realtime-sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tutores' }, agendarSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pets' }, agendarSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'templates' }, agendarSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'campanhas' }, agendarSync)
+      .subscribe();
+  } catch (err) {
+    console.warn('Realtime indisponível no momento:', err);
   }
 }
 
@@ -191,6 +280,8 @@ export function inicializarStorageSeNecessario() {
     }
     return;
   }
+
+  configurarSincronizacaoAutomatica();
 
   if (!syncIniciado) {
     syncIniciado = true;
@@ -358,7 +449,13 @@ export async function importarLoteTutoresEPets(
     status: 'valida' | 'duplicada' | 'invalida';
   }[],
   onProgress?: (pct: number) => void
-): Promise<{ criados: number; atualizados: number; petsAdicionados: number }> {
+): Promise<{
+  criados: number;
+  atualizados: number;
+  petsAdicionados: number;
+  sincronizadoNuvem: boolean;
+  erroNuvem?: string;
+}> {
   const tutores = readJson<Tutor[]>(KEY_TUTORES, []);
   const pets = readJson<Pet[]>(KEY_PETS, []);
   const agora = new Date().toISOString();
@@ -499,26 +596,60 @@ export async function importarLoteTutoresEPets(
     await db.pets.bulkPut(petsRows).catch(() => {});
   }
 
+  let sincronizadoNuvem = false;
+  let erroNuvem: string | undefined;
+
   if (isSupabaseConfigured && supabase) {
-    if (tutoresRows.length > 0) {
-      const { error: tErr } = await supabase
-        .from('tutores')
-        .upsert(tutoresRows, { onConflict: 'id' });
-      if (tErr) console.error('Erro ao importar lote de tutores no Supabase:', tErr.message);
+    const CHUNK_SIZE = 200;
+    try {
+      for (let i = 0; i < tutoresRows.length; i += CHUNK_SIZE) {
+        const lote = tutoresRows.slice(i, i + CHUNK_SIZE);
+        const { error: tErr } = await supabase
+          .from('tutores')
+          .upsert(lote, { onConflict: 'id' });
+        if (tErr) {
+          erroNuvem = tErr.message || 'Erro ao gravar tutores no Supabase';
+          console.error('Erro ao importar lote de tutores no Supabase:', tErr.message);
+          break;
+        }
+        if (onProgress) {
+          const frac = Math.min(1, (i + lote.length) / Math.max(1, tutoresRows.length));
+          onProgress(60 + Math.round(frac * 20));
+        }
+      }
+
+      if (!erroNuvem) {
+        for (let i = 0; i < petsRows.length; i += CHUNK_SIZE) {
+          const lote = petsRows.slice(i, i + CHUNK_SIZE);
+          const { error: pErr } = await supabase
+            .from('pets')
+            .upsert(lote, { onConflict: 'id' });
+          if (pErr) {
+            erroNuvem = pErr.message || 'Erro ao gravar pets no Supabase';
+            console.error('Erro ao importar lote de pets no Supabase:', pErr.message);
+            break;
+          }
+          if (onProgress) {
+            const frac = Math.min(1, (i + lote.length) / Math.max(1, petsRows.length));
+            onProgress(80 + Math.round(frac * 18));
+          }
+        }
+      }
+
+      sincronizadoNuvem = !erroNuvem;
+    } catch (err: any) {
+      erroNuvem = err?.message || 'Não foi possível conectar ao servidor Supabase.';
+      console.error('Falha de rede ao enviar importação para o Supabase:', err);
     }
-    if (onProgress) onProgress(85);
-    if (petsRows.length > 0) {
-      const { error: pErr } = await supabase
-        .from('pets')
-        .upsert(petsRows, { onConflict: 'id' });
-      if (pErr) console.error('Erro ao importar lote de pets no Supabase:', pErr.message);
-    }
+  } else {
+    erroNuvem = 'Supabase não configurado neste ambiente.';
   }
 
   if (onProgress) onProgress(100);
   window.dispatchEvent(new Event('amigos_caio_storage_update'));
+  window.dispatchEvent(new Event('amigos_caio_sync_completed'));
 
-  return { criados, atualizados, petsAdicionados };
+  return { criados, atualizados, petsAdicionados, sincronizadoNuvem, erroNuvem };
 }
 
 export function excluirTutor(id: string): boolean {

@@ -63,6 +63,26 @@ export async function inicializarDexieSeVazio() {
   }
 }
 
+async function fetchAllPaginated(table: string, orderCol: string, ascending: boolean) {
+  if (!supabase) return { data: null as any[] | null, error: new Error('Supabase não configurado') };
+  const pageSize = 1000;
+  let from = 0;
+  const allRows: any[] = [];
+  while (true) {
+    const { data, error } = await supabase
+      .from(table)
+      .select('*')
+      .order(orderCol, { ascending })
+      .range(from, from + pageSize - 1);
+    if (error) return { data: null, error };
+    if (!data || data.length === 0) break;
+    allRows.push(...data);
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+  return { data: allRows, error: null };
+}
+
 /**
  * PULL SYNC: Sincroniza o estado do Supabase com o Dexie (respeitando exclusões feitas no banco)
  */
@@ -79,11 +99,11 @@ export async function sincronizarPull(): Promise<{ novos: number; atualizados: n
     }
 
     const [tutoresRes, petsRes, templatesRes, campanhasRes, enviosRes] = await Promise.all([
-      supabase.from('tutores').select('*').order('criado_em', { ascending: false }),
-      supabase.from('pets').select('*').order('criado_em', { ascending: true }),
-      supabase.from('templates').select('*').order('criado_em', { ascending: false }),
-      supabase.from('campanhas').select('*').order('criado_em', { ascending: false }),
-      supabase.from('envios').select('*').order('criado_em', { ascending: false }),
+      fetchAllPaginated('tutores', 'nome_completo', true),
+      fetchAllPaginated('pets', 'criado_em', true),
+      fetchAllPaginated('templates', 'criado_em', false),
+      fetchAllPaginated('campanhas', 'criado_em', false),
+      fetchAllPaginated('envios', 'criado_em', false),
     ]);
 
     if (!tutoresRes.error && tutoresRes.data !== null) {
