@@ -408,7 +408,11 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
       const nomeDisplay = item.tutor.nome_completo || (item.tutor as any).nome || 'Tutor';
       const telRaw = item.tutor.telefone_e164 || (item.tutor as any).telefone || '';
       const telefoneE164 = normalizarParaE164(telRaw);
-      const msgFinal = interpolarTemplate(textoTemplate, item.tutor, item.pet);
+      const msgFinal = interpolarTemplate(textoTemplate, {
+        tutor: { nome_completo: nomeDisplay, bairro: item.tutor.bairro },
+        pet: { nome: item.pet.nome, especie: item.pet.especie },
+        assinatura: 'Gabinete Amigos do Caio • Guapimirim',
+      });
 
       adicionarLog(`Disparando via Z-API para ${nomeDisplay}...`, 'info');
 

@@ -21,10 +21,8 @@ export function interpolarTemplate(
 ): string {
   if (!textoTemplate) return '';
 
-  let nomeTutor = contexto.tutor?.nome_completo?.trim() || 'Tutor(a)';
-  if (contexto.primeiroNomeApenas) {
-    nomeTutor = nomeTutor.split(' ')[0] || nomeTutor;
-  }
+  const nomeCompleto = contexto.tutor?.nome_completo?.trim() || 'Tutor(a)';
+  const nomeTutor = nomeCompleto.split(/\s+/)[0] || nomeCompleto;
 
   const nomePet = contexto.pet?.nome?.trim() || 'seu pet';
   const especie = contexto.pet?.especie?.trim() || 'pet';
@@ -43,7 +41,7 @@ export function interpolarTemplate(
  * Retorna as variáveis disponíveis para inserção com um clique
  */
 export const VARIAVEIS_DISPONIVEIS = [
-  { tag: '{{nome_tutor}}', rotulo: 'Nome do Tutor', exemplo: 'Mariana Santos' },
+  { tag: '{{nome_tutor}}', rotulo: 'Primeiro Nome do Tutor', exemplo: 'Mariana' },
   { tag: '{{nome_pet}}', rotulo: 'Nome do Pet', exemplo: 'Thor' },
   { tag: '{{especie}}', rotulo: 'Espécie', exemplo: 'Cão' },
   { tag: '{{bairro}}', rotulo: 'Bairro', exemplo: 'Centro' },
