@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { db } from '../../lib/db';
-import { listarTemplates, listarTutores } from '../../lib/storageEngine';
+import { listarTemplates, listarTutores, sincronizarStorageComSupabase } from '../../lib/storageEngine';
 import { Tutor, Pet, Template, Envio } from '../../types/database';
 import { interpolarTemplate, VARIAVEIS_DISPONIVEIS } from '../../lib/template';
 import { gerarLinkWhatsApp } from '../../lib/wa';
@@ -150,6 +150,9 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
       }
     };
     carregar();
+    if (navigator.onLine) {
+      sincronizarStorageComSupabase().then(carregar).catch(() => {});
+    }
     window.addEventListener('amigos_caio_storage_update', carregar);
     window.addEventListener('amigos_caio_sync_completed', carregar);
     return () => {
@@ -157,6 +160,24 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
       window.removeEventListener('amigos_caio_sync_completed', carregar);
     };
   }, []);
+
+  // Lista dinâmica de bairros extraída diretamente dos tutores cadastrados (atualiza automaticamente ao editar bairro)
+  const bairrosDisponiveis = useMemo(() => {
+    const mapa = new Map<string, string>();
+    for (const t of todosTutores) {
+      if (t.ativo === false) continue;
+      const limpo = (t.bairro || '').trim();
+      if (!limpo) continue;
+      const chave = limpo.toLocaleLowerCase('pt-BR');
+      if (!mapa.has(chave)) {
+        mapa.set(chave, limpo);
+      }
+    }
+    const ordenados = Array.from(mapa.values()).sort((a, b) =>
+      a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+    );
+    return ['Todos os Bairros', ...ordenados];
+  }, [todosTutores]);
 
   // Calcular lista de destinatários filtrados (inclui tutores sem pet quando não há filtro de pet ativo)
   const destinatarios = useMemo(() => {
@@ -174,10 +195,17 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
       else petsPorTutor.set(pet.tutor_id, [pet]);
     }
 
+    const bairroFiltroNorm = filtroBairro.trim().toLocaleLowerCase('pt-BR');
+
     return todosTutores
       .map((tutor) => {
         if (tutor.ativo === false) return null;
-        if (filtroBairro !== 'Todos os Bairros' && tutor.bairro !== filtroBairro) return null;
+        if (
+          filtroBairro !== 'Todos os Bairros' &&
+          (tutor.bairro || '').trim().toLocaleLowerCase('pt-BR') !== bairroFiltroNorm
+        ) {
+          return null;
+        }
 
         const petsDoTutor = petsPorTutor.get(tutor.id) || [];
         const petsFiltrados = petsDoTutor.filter((pet) => {
@@ -802,7 +830,7 @@ export const MobileDisparar: React.FC<MobileDispararProps> = ({
                   }}
                   className="w-full h-11 px-3 text-sm rounded-xl border border-[#E4E7F0] bg-[#F7F8FC] focus:bg-white focus:border-[#06154E]"
                 >
-                  {BAIRROS_FILTRO.map((b) => (
+                  {bairrosDisponiveis.map((b) => (
                     <option key={b} value={b}>
                       {b}
                     </option>

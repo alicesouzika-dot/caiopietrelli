@@ -78,25 +78,32 @@ export const NovaCampanha: React.FC<NovaCampanhaProps> = ({ onNavigate }) => {
   const [idadeFiltro, setIdadeFiltro] = useState<string>('todas');
 
   const todosBairros = useMemo(() => {
-    const set = new Set<string>();
+    const mapa = new Map<string, string>();
     tutores.forEach((t) => {
-      if (t.bairro) set.add(t.bairro.trim());
+      const limpo = (t.bairro || '').trim();
+      if (!limpo) return;
+      const chave = limpo.toLocaleLowerCase('pt-BR');
+      if (!mapa.has(chave)) mapa.set(chave, limpo);
     });
-    return Array.from(set).sort();
+    return Array.from(mapa.values()).sort((a, b) =>
+      a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+    );
   }, [tutores]);
 
   // Lista de destinatários resolvidos (1 mensagem por tutor ou pet)
   const destinatariosFiltrados = useMemo(() => {
     const lista: { tutor: Tutor; pet?: Pet }[] = [];
+    const bairrosNorm = new Set(
+      bairrosSelecionados.map((b) => b.trim().toLocaleLowerCase('pt-BR'))
+    );
 
     tutores.forEach((tutor) => {
       if (!tutor.ativo) return;
 
       // Filtro de bairro
       if (
-        bairrosSelecionados.length > 0 &&
-        tutor.bairro &&
-        !bairrosSelecionados.includes(tutor.bairro)
+        bairrosNorm.size > 0 &&
+        !bairrosNorm.has((tutor.bairro || '').trim().toLocaleLowerCase('pt-BR'))
       ) {
         return;
       }
